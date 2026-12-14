@@ -3,12 +3,13 @@ import { Link, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Flag, Timer } from 'lucide-react';
 import { useCourse } from '../App';
 import { actions } from '../store/store';
-import { BUILTIN_PROBLEMS, PROBLEM_BY_ID } from '../data/problems';
+import { PROBLEM_BY_ID } from '../data/problems';
 import { TOPIC_BY_ID } from '../data/topics';
+import { pickProblems } from '../lib/interview';
 import { expectedFor, formatInputs } from '../lib/harness';
 import { SolveView } from '../components/SolveView';
 import { DiffTag, Md, formatDate, plural } from '../components/ui';
-import type { CourseState, InterviewSession, Problem } from '../types';
+import type { InterviewSession, Problem } from '../types';
 
 const CHECKLIST: [string, string][] = [
   ['clarified', 'Asked clarifying questions (input size, duplicates, negatives, empty input)'],
@@ -30,25 +31,6 @@ export default function Interview() {
   );
 }
 
-function pickProblems(c: CourseState, count: number, scope: 'studied' | 'all'): Problem[] {
-  const studied = new Set(Object.keys(c.lessonsDone));
-  let pool = BUILTIN_PROBLEMS.filter((p) => p.signature && (scope === 'all' || studied.has(p.topic)));
-  if (pool.length < 4) pool = BUILTIN_PROBLEMS.filter((p) => p.signature);
-  const recent = (p: Problem) => (c.problems[p.id]?.solvedAt ?? 0) > Date.now() - 7 * 86400000;
-  const weight = (p: Problem) => (p.difficulty === 'Medium' ? 6 : p.difficulty === 'Hard' ? 2 : 2) * (recent(p) ? 0.2 : 1) * (c.problems[p.id]?.status === 'solved' ? 0.6 : 1);
-  const chosen: Problem[] = [];
-  const want = count === 1 ? ['Medium'] : ['Medium', Math.random() < 0.35 ? 'Hard' : 'Medium'];
-  for (const d of want) {
-    const cand = pool.filter((p) => !chosen.includes(p) && p.difficulty === d && !chosen.some((x) => x.topic === p.topic));
-    const list = cand.length ? cand : pool.filter((p) => !chosen.includes(p));
-    const total = list.reduce((s, p) => s + weight(p), 0);
-    let r = Math.random() * total;
-    const pick = list.find((p) => (r -= weight(p)) <= 0) ?? list[list.length - 1];
-    if (pick) chosen.push(pick);
-  }
-  return chosen;
-}
-
 function Setup() {
   const { course, c } = useCourse();
   const nav = useNavigate();
@@ -59,7 +41,10 @@ function Setup() {
   const done = [...c.interviews].filter((s) => s.endedAt).reverse();
 
   const start = () => {
-    const problems = pickProblems(c, count, scope);
+    const problems = pickProblems(c, count, scope, () =>
+      window.confirm("There aren't enough problems from topics you've studied. Include all topics for this session?"),
+    );
+    if (!problems) return;
     const s: InterviewSession = {
       id: Date.now().toString(36), startedAt: Date.now(), durationMin: minutes,
       problemIds: problems.map((p) => p.id), plans: {}, results: {}, checklist: {},
