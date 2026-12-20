@@ -1,8 +1,9 @@
 /* Step-through walkthrough with Next / Previous / Play and an optional predict mode:
    before each step that has a question, you commit to an answer, then the step is revealed. */
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Check, ChevronLeft, ChevronRight, Pause, Play, RotateCcw, Volume2, X } from 'lucide-react';
 import { speak, speechSupported, stopSpeaking } from '../lib/speech';
+import { ownsArrowKeys, vizStepForKey } from '../lib/vizKeys';
 import { GENERATORS, type CellState, type Frame } from './viz/frames';
 
 function Side({ side }: { side?: { label: string; value: string }[] }) {
@@ -115,6 +116,15 @@ export function Visualizer({ topic, predictMode = false, onFinish, id = 'viz' }:
   }, [playing, voice, i, frames, needsAnswer, owner]);
   useEffect(() => () => stopSpeaking(owner), [owner]);
   const stopVoice = () => { setPlaying(false); setVoice(false); stopSpeaking(owner); };
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    // Arrow keys step only while focus is inside the player; fields and the slider keep theirs.
+    if (e.altKey || e.ctrlKey || e.metaKey || ownsArrowKeys(e.target as HTMLElement)) return;
+    const step = vizStepForKey(e.key, { index: i, total: frames.length, needsAnswer });
+    if (!step) return;
+    e.preventDefault();
+    stopVoice();
+    setI((x) => (step === 'prev' ? Math.max(0, x - 1) : Math.min(frames.length - 1, x + 1)));
+  };
 
   useEffect(() => {
     if (i === frames.length - 1 && frames.length && !finished && (!predictMode || frames.every((fr, k) => !fr.predict || answers[k] !== undefined || k === frames.length - 1))) {
@@ -129,7 +139,7 @@ export function Visualizer({ topic, predictMode = false, onFinish, id = 'viz' }:
   const prevA = answers[i - 1];
 
   return (
-    <div className="viz">
+    <div className="viz" onKeyDown={onKeyDown}>
       <div className="panel-head">
         <span>{gen.title}</span>
         <span className="mono">{predictMode && asked.length > 0 ? `predictions ${correct}/${asked.length}, ` : ''}step {i + 1}/{frames.length}</span>
@@ -164,7 +174,10 @@ export function Visualizer({ topic, predictMode = false, onFinish, id = 'viz' }:
         <button className="btn sm" onClick={() => { stopVoice(); setI((x) => Math.min(frames.length - 1, x + 1)); }} disabled={i === frames.length - 1 || needsAnswer}>Next <ChevronRight size={14} /></button>
         <button className="icon-btn" title="Restart" onClick={() => { stopVoice(); setI(0); setAnswers({}); setFinished(false); }}><RotateCcw size={13} /></button>
         {!predictMode && <input type="range" min={0} max={frames.length - 1} value={i} onChange={(e) => { stopVoice(); setI(Number(e.target.value)); }} style={{ flex: 1 }} aria-label="Step" />}
-        {predictMode && <span className="faint small" style={{ marginLeft: 'auto' }}>{needsAnswer ? 'Answer to continue' : ''}</span>}
+        <span className="faint small row" style={{ marginLeft: 'auto', gap: 4, whiteSpace: 'nowrap' }}>
+          {predictMode && needsAnswer ? 'Answer to continue' : null}
+          <kbd>←</kbd><kbd>→</kbd> step
+        </span>
       </div>
     </div>
   );

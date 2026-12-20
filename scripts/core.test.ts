@@ -4,6 +4,7 @@ import { trustsRunner } from '../src/lib/runnerTrust';
 import { checkBackup } from '../src/lib/backup';
 import { addDays, daysBetween, newItem, review, previewIntervals } from '../src/lib/srs';
 import { compareOutput, MARKER, parseRun } from '../src/lib/harness';
+import { ownsArrowKeys, vizStepForKey } from '../src/lib/vizKeys';
 
 test('trust only the configured base, allowing a trailing slash', () => {
   const base = 'https://judge.example/api';
@@ -61,4 +62,22 @@ test('duplicate and out-of-range judge lines cannot stand in for a missing case'
   const result = parseRun(output, 2);
   assert.deepEqual(result.cases.map(c => c.index), [0]);
   assert.ok(result.trailing.includes(line(2)));
+});
+
+test('visualizer arrow keys respect focus, prediction gates and frame bounds', () => {
+  const at = (index: number, needsAnswer = false) => ({ index, total: 4, needsAnswer });
+  assert.equal(vizStepForKey('ArrowRight', at(0)), 'next');
+  assert.equal(vizStepForKey('ArrowLeft', at(0)), null);
+  assert.equal(vizStepForKey('ArrowRight', at(3)), null);
+  assert.equal(vizStepForKey('ArrowLeft', at(3)), 'prev');
+  assert.equal(vizStepForKey('ArrowRight', at(1, true)), null);
+  assert.equal(vizStepForKey('ArrowLeft', at(1, true)), 'prev');
+  assert.equal(vizStepForKey('Enter', at(1)), null);
+});
+
+test('typing fields and the step slider keep their native arrow keys', () => {
+  for (const tagName of ['INPUT', 'TEXTAREA', 'SELECT']) assert.ok(ownsArrowKeys({ tagName }));
+  assert.ok(ownsArrowKeys({ tagName: 'DIV', isContentEditable: true }));
+  assert.equal(ownsArrowKeys({ tagName: 'BUTTON' }), false);
+  assert.equal(ownsArrowKeys(null), false);
 });
