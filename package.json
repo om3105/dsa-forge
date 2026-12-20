@@ -11,7 +11,8 @@
     "verify:problems": "tsx scripts/verify-problems.ts",
     "gen:expected": "tsx scripts/gen-expected.ts",
     "build:loader": "T=$(mktemp -d) && javac --release 8 -nowarn -d $T scripts/cheerpj/DsaLoader.java && (cd $T && jar cf \"$OLDPWD/scripts/cheerpj/dsaloader.jar\" DsaLoader.class)",
-    "verify:map": "tsx scripts/verify-map.ts"
+    "verify:map": "tsx scripts/verify-map.ts",
+    "verify:rules": "firebase emulators:exec --only firestore --project dsa-forge-rules-test 'node --import tsx --test scripts/emulator/*.test.ts'"
   },
   "type": "module",
   "dependencies": {
@@ -29,10 +30,12 @@
     "react-router-dom": "^7.18.7"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
     "@types/node": "^26.6.6",
     "@types/react": "^18.3.31",
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^6.1.2",
+    "firebase-tools": "^14.27.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.3.5"

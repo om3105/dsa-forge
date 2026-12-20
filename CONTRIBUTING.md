@@ -47,6 +47,20 @@ git push -u origin fix/my-first-change
 
 Read [scope and credits](THIRD_PARTY.md). Submit original software under MIT. For teaching content, explain authorship and permissions before submission.
 
+## Firestore security rules
+
+`firestore.rules` restricts every account to its own `users/{uid}/...` subtree. `scripts/emulator/firestore-rules.test.ts` exercises the profile, settings, course and code paths with the synthetic users `synthetic-owner-uid` and `synthetic-other-uid`, asserting owner reads and writes succeed and anonymous and cross-account access is denied. The checks run entirely against the local Firestore emulator under the synthetic project ID `dsa-forge-rules-test`; they never contact production, need no cloud account or login, and require a JDK on the PATH.
+
+```sh
+npm run verify:rules
+```
+
+That script wraps `firebase emulators:exec --only firestore --project dsa-forge-rules-test`, which starts the emulator, runs the test file and shuts everything down. To debug interactively you can instead start the emulator yourself:
+
+```sh
+npx firebase emulators:start --only firestore --project dsa-forge-rules-test
+```
+
 ## Content standards
 
 Use original explanations, examples and test cases. Link to external problems rather than reproducing protected statements, solutions or tests. Check constraints, edge cases, time and space complexity, and parity between languages where applicable. Do not hand-edit generated expected outputs; follow the reference-solution workflow in the README.
