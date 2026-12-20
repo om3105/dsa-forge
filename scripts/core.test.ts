@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { trustsRunner } from '../src/lib/runnerTrust';
 import { checkBackup } from '../src/lib/backup';
 import { addDays, daysBetween, newItem, review, previewIntervals } from '../src/lib/srs';
 import { compareOutput, MARKER, parseRun } from '../src/lib/harness';
+import { filterFlashcards } from '../src/lib/items';
+import type { Flashcard, ReviewItem } from '../src/types';
 
 test('trust only the configured base, allowing a trailing slash', () => {
   const base = 'https://judge.example/api';
@@ -53,6 +56,59 @@ test('unordered comparisons respect multiplicity and preserve nested order', () 
   assert.ok(compareOutput('unordered', [2, 1], [1, 2]));
   assert.ok(!compareOutput('unordered', [2, 2], [1, 2]));
   assert.ok(!compareOutput('unordered', [[2, 1]], [[1, 2]]));
+});
+
+const sampleCards: Flashcard[] = [
+  { id: 'a', topic: 'arrays', front: 'What index does a binary search return?', back: 'The position of the target, otherwise minus one', custom: false },
+  { id: 'b', topic: 'arrays', front: 'How do you reverse a singly linked list?', back: 'Walk the list flipping each next pointer', custom: true },
+  { id: 'c', topic: 'graphs', front: 'What does Dijkstra compute?', back: 'Shortest paths from one source', custom: false },
+];
+const dueReview = (id: string): ReviewItem => ({ ...newItem('card', id), due: '2020-01-01' });
+const futureReview = (id: string): ReviewItem => ({ ...newItem('card', id), due: '2999-01-01' });
+const reviews: Record<string, ReviewItem> = {
+  'card:a': dueReview('a'),
+  'card:b': futureReview('b'),
+  'card:c': dueReview('c'),
+};
+const ids = (list: Flashcard[]) => list.map((x) => x.id);
+
+test('flashcard search matches front and answer-only text, case-insensitively', () => {
+  assert.deepEqual(ids(filterFlashcards(sampleCards, reviews, { query: 'DIJKSTRA' })), ['c']);
+  // Answer-only matches: these words appear only in the back of the card.
+  assert.deepEqual(ids(filterFlashcards(sampleCards, reviews, { query: 'FLIPPING' })), ['b']);
+  assert.deepEqual(ids(filterFlashcards(sampleCards, reviews, { query: 'position of the Target' })), ['a']);
+});
+
+test('flashcard search with no matches returns an empty list', () => {
+  assert.deepEqual(filterFlashcards(sampleCards, reviews, { query: 'zzz-no-such-text' }), []);
+});
+
+test('clearing the flashcard query restores every card the other filters allow', () => {
+  assert.deepEqual(ids(filterFlashcards(sampleCards, reviews, { query: 'flipping' })), ['b']);
+  assert.deepEqual(ids(filterFlashcards(sampleCards, reviews, { query: '' })), ['a', 'b', 'c']);
+  assert.deepEqual(ids(filterFlashcards(sampleCards, reviews, { query: '   ' })), ['a', 'b', 'c']);
+  assert.deepEqual(ids(filterFlashcards(sampleCards, reviews, { query: '', filter: 'due' })), ['a', 'c']);
+});
+
+test('flashcard search composes with the topic and due filters', () => {
+  assert.deepEqual(ids(filterFlashcards(sampleCards, reviews, { query: 'search', topic: 'arrays' })), ['a']);
+  assert.deepEqual(filterFlashcards(sampleCards, reviews, { query: 'search', topic: 'graphs' }), []);
+  assert.deepEqual(ids(filterFlashcards(sampleCards, reviews, { query: 'shortest', filter: 'due' })), ['c']);
+  // The text matches card b, but it is enrolled for the future, not due.
+  assert.deepEqual(filterFlashcards(sampleCards, reviews, { query: 'flipping', filter: 'due' }), []);
+  assert.deepEqual(ids(filterFlashcards(sampleCards, reviews, { query: 'list', filter: 'custom' })), ['b']);
+});
+
+test('searching or clearing flashcards never reveals a card back', () => {
+  const source = readFileSync('src/pages/Flashcards.tsx', 'utf8');
+  // A labelled search control whose change handler only updates the query.
+  assert.match(source, /<label[^>]*>\s*<span>Search flashcards<\/span>/);
+  assert.match(source, /aria-label="Search flashcards"/);
+  assert.match(source, /type="search"[^>]*onChange=\{\(e\) => setQuery\(e\.target\.value\)\}/);
+  // The back is rendered only behind the flipped state, and the only flip
+  // toggle is the row click, so typing or clearing the query cannot reveal it.
+  assert.match(source, /flipped\[x\.id\] &&.*x\.back/s);
+  assert.equal(source.split('setFlipped(').length - 1, 1);
 });
 
 test('duplicate and out-of-range judge lines cannot stand in for a missing case', () => {

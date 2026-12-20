@@ -12,6 +12,24 @@ export function cardMap(course: CourseId, c: CourseState): Map<string, Flashcard
   return m;
 }
 
+export type FlashcardFilter = 'all' | 'enrolled' | 'due' | 'custom';
+
+/** Flashcards page list: topic, schedule and text search filters compose (logical AND). */
+export function filterFlashcards(
+  cards: Flashcard[],
+  reviews: CourseState['reviews'],
+  opts: { topic?: string; filter?: FlashcardFilter; query?: string } = {},
+): Flashcard[] {
+  const needle = (opts.query ?? '').trim().toLowerCase();
+  const filter = opts.filter ?? 'all';
+  return cards.filter((x) => {
+    const r = reviews[`card:${x.id}`];
+    return (!opts.topic || x.topic === opts.topic)
+      && (filter === 'all' || (filter === 'enrolled' && r) || (filter === 'due' && r && isDue(r)) || (filter === 'custom' && x.custom))
+      && (!needle || x.front.toLowerCase().includes(needle) || x.back.toLowerCase().includes(needle));
+  });
+}
+
 export function itemTitle(item: ReviewItem, cards?: Map<string, Flashcard>): string {
   if (item.kind === 'problem') return PROBLEM_BY_ID[item.refId]?.title ?? item.refId;
   if (item.kind === 'concept') return `${TOPIC_BY_ID[item.refId]?.title ?? item.refId} — concept`;

@@ -6,6 +6,7 @@ import { actions } from '../store/store';
 import { allCards, hasLesson } from '../data/lessons';
 import { TOPICS, TOPIC_BY_ID } from '../data/topics';
 import { isDue } from '../lib/srs';
+import { filterFlashcards, type FlashcardFilter } from '../lib/items';
 import { Inline, formatDate, toast } from '../components/ui';
 
 export default function Flashcards() {
@@ -13,7 +14,8 @@ export default function Flashcards() {
   const builtin = useMemo(() => allCards(course), [course]);
   const cards = [...builtin, ...c.customCards];
   const [topic, setTopic] = useState('');
-  const [filter, setFilter] = useState<'all' | 'enrolled' | 'due' | 'custom'>('all');
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<FlashcardFilter>('all');
   const [front, setFront] = useState('');
   const [back, setBack] = useState('');
   const [newTopic, setNewTopic] = useState(TOPICS[0].id);
@@ -22,11 +24,7 @@ export default function Flashcards() {
   const replacements = builtin.filter(x => c.lessonsDone[x.topic] && !c.reviews[`card:${x.id}`]);
   const due = cards.filter((x) => { const r = c.reviews[`card:${x.id}`]; return r && isDue(r); }).length;
   const enrolled = cards.filter((x) => c.reviews[`card:${x.id}`]).length;
-  const shown = cards.filter((x) => {
-    const r = c.reviews[`card:${x.id}`];
-    return (!topic || x.topic === topic)
-      && (filter === 'all' || (filter === 'enrolled' && r) || (filter === 'due' && r && isDue(r)) || (filter === 'custom' && x.custom));
-  });
+  const shown = filterFlashcards(cards, c.reviews, { topic, filter, query });
 
   const add = () => {
     if (!front.trim() || !back.trim()) return;
@@ -59,6 +57,10 @@ export default function Flashcards() {
       <div className="cols">
         <div>
           <div className="row wrap" style={{ marginBottom: 12 }}>
+            <label className="row" style={{ gap: 6 }}>
+              <span>Search flashcards</span>
+              <input type="search" aria-label="Search flashcards" placeholder="Question or answer" value={query} onChange={(e) => setQuery(e.target.value)} style={{ width: 220 }} />
+            </label>
             <select value={topic} onChange={(e) => setTopic(e.target.value)} aria-label="Topic">
               <option value="">All topics</option>
               {TOPICS.filter((t) => hasLesson(t.id)).map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
