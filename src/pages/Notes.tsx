@@ -6,6 +6,7 @@ import { TOPICS, TOPIC_BY_ID } from '../data/topics';
 import { PROBLEM_BY_ID } from '../data/problems';
 import { hasLesson } from '../data/lessons';
 import { Md } from '../components/ui';
+import { buildNoteMarkdown, noteExportFilename, noteMarkdownBlob } from '../lib/noteExport';
 
 const TEMPLATE = `## The pattern in my words
 
@@ -26,6 +27,16 @@ export default function Notes() {
   const draft = c.notes[topic] ?? '';
   const setDraft = (text: string) => actions.setNote(course, topic, text);
   useEffect(() => setPreview(false), [topic, course]);
+
+  const exportNote = () => {
+    const markdown = buildNoteMarkdown({ course, topicId: topic, topicTitle: TOPIC_BY_ID[topic]?.title, note: draft });
+    const blob = noteMarkdownBlob(markdown);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = noteExportFilename(course, topic);
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
 
   const results = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -82,6 +93,7 @@ export default function Notes() {
               <h2>{TOPIC_BY_ID[topic]?.title}</h2>
               <div className="row">
                 <Link className="btn sm ghost" to={`/lessons/${topic}`}>Open lesson</Link>
+                <button className="btn sm ghost" onClick={exportNote} disabled={!draft.trim()}>Export Markdown</button>
                 {!draft && <button className="btn sm" onClick={() => setDraft(TEMPLATE)}>Use template</button>}
                 <div className="seg">
                   <button aria-pressed={!preview} onClick={() => setPreview(false)}>Write</button>

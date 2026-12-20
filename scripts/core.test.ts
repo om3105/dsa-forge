@@ -4,6 +4,7 @@ import { trustsRunner } from '../src/lib/runnerTrust';
 import { checkBackup } from '../src/lib/backup';
 import { addDays, daysBetween, newItem, review, previewIntervals } from '../src/lib/srs';
 import { compareOutput, MARKER, parseRun } from '../src/lib/harness';
+import { buildNoteMarkdown, noteExportFilename, noteMarkdownBlob } from '../src/lib/noteExport';
 
 test('trust only the configured base, allowing a trailing slash', () => {
   const base = 'https://judge.example/api';
@@ -53,6 +54,61 @@ test('unordered comparisons respect multiplicity and preserve nested order', () 
   assert.ok(compareOutput('unordered', [2, 1], [1, 2]));
   assert.ok(!compareOutput('unordered', [2, 2], [1, 2]));
   assert.ok(!compareOutput('unordered', [[2, 1]], [[1, 2]]));
+});
+
+test('note export filename is a safe course and topic slug', () => {
+  assert.equal(noteExportFilename('python', 'two-pointers'), 'python-two-pointers.md');
+  assert.equal(noteExportFilename('java', 'dp-1d'), 'java-dp-1d.md');
+  assert.equal(noteExportFilename('python', 'Graphs: BFS/DFS'), 'python-graphs-bfs-dfs.md');
+  assert.equal(noteExportFilename('python', '../../etc/passwd'), 'python-etc-passwd.md');
+  assert.equal(noteExportFilename('python', '..\\..\\evil'), 'python-evil.md');
+  assert.equal(noteExportFilename('java', 'café'), 'java-cafe.md');
+  assert.equal(noteExportFilename('python', '../..'), 'python-topic.md');
+  const long = noteExportFilename('python', 'word '.repeat(60));
+  assert.ok(long.length <= 'python-'.length + 80 + '.md'.length, long);
+  for (const name of [long, noteExportFilename('python', '../../etc/passwd')]) {
+    assert.ok(!name.includes('/') && !name.includes('\\') && !name.includes('..'), name);
+  }
+});
+
+test('note export keeps multiline code and Unicode verbatim, without other topics or settings', () => {
+  const note = [
+    '## The pattern in my words',
+    '',
+    '```python',
+    'def window(xs):',
+    '    total = 0  # café: Ω(n)',
+    '    return total',
+    '```',
+    '',
+    'Unicode round-trip: café → Θ(n log n), λ, π, 日本語',
+    'trailing spaces kept   ',
+    '',
+  ].join('\n');
+  // Sentinels for data that must never appear: another topic's note and settings.
+  const otherTopicNote = 'SECRET-OTHER-TOPIC-NOTE';
+  const settingsSentinel = 'SECRET-SETTINGS-VALUE';
+
+  const markdown = buildNoteMarkdown({ course: 'python', topicId: 'arrays', topicTitle: 'Arrays', note });
+  assert.ok(markdown.startsWith('# Arrays\n\nCourse: DSA with Python\nTopic: arrays\n\n---\n\n'));
+  assert.ok(markdown.includes(note), 'note body must round-trip verbatim');
+  assert.ok(markdown.includes('```python\ndef window(xs):\n    total = 0  # café: Ω(n)\n    return total\n```'));
+  assert.ok(!markdown.includes(otherTopicNote));
+  assert.ok(!markdown.includes(settingsSentinel));
+  assert.ok(!markdown.includes('DSA with Java'));
+  assert.ok(!markdown.includes('SECRET'));
+});
+
+test('note export blob is UTF-8 Markdown that decodes back exactly', async () => {
+  const note = 'café → 日本語λ\nsecond line\n';
+  const markdown = buildNoteMarkdown({ course: 'java', topicId: 'café-topic', note });
+  assert.ok(markdown.startsWith('# café-topic'));
+  const blob = noteMarkdownBlob(markdown);
+  assert.equal(blob.type, 'text/markdown;charset=utf-8');
+  assert.equal(await blob.text(), markdown);
+  const decoded = new TextDecoder('utf-8', { fatal: true }).decode(new TextEncoder().encode(markdown));
+  assert.equal(decoded, markdown);
+  assert.ok(!decoded.includes('�'));
 });
 
 test('duplicate and out-of-range judge lines cannot stand in for a missing case', () => {
