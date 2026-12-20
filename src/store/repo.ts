@@ -3,6 +3,9 @@
    The IndexedDB repo remains for data created before accounts existed, which is migrated on first sign-in. */
 import { createStore, del, get, keys, set } from 'idb-keyval';
 import { loadFirestore } from '../lib/firebase';
+import { KEYS } from './keys';
+
+export { KEYS };
 
 export interface Repo {
   get<T>(key: string): Promise<T | undefined>;
@@ -88,9 +91,3 @@ export function useAccountRepo(uid: string | null) {
 export const getRepo = async (): Promise<Repo> => active;
 export const currentUid = () => activeUid;
 
-export const KEYS = {
-  settings: 'v1:settings',
-  course: (c: string) => `v1:course:${c}`,
-  code: (c: string, pid: string) => `v1:code:${c}:${pid}`,
-  codePrefix: (c: string) => `v1:code:${c}:`,
-};

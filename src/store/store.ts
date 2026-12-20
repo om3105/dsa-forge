@@ -7,6 +7,7 @@ import { addDays, newItem, rescheduleFromConfidence, review, today } from '../li
 import { topicCards } from '../data/lessons';
 import { topicsToEnroll } from '../lib/flow';
 import { KEYS, getRepo, localRepo, type Repo } from './repo';
+import { migrateOnFirstLoad } from './migration';
 
 const LOCAL_PISTON = 'http://localhost:2000';
 // The deployed site uses the cloud runner (runner/); local development keeps the local Piston.
@@ -77,19 +78,6 @@ window.addEventListener('pagehide', () => void flushAll());
 
 let activeRepoNow: Repo = localRepo;
 
-/** Data saved in this browser before accounts existed is copied into the account the first time it signs in. */
-/** First sign-in on a browser that has progress from before accounts existed: copy it to the
- *  account. Returns the copied settings and courses so loadAll can use them without re-reading. */
-async function migrateLocalData(repo: Repo): Promise<[Settings | undefined, ...(CourseState | undefined)[]]> {
-  const keys = [KEYS.settings, ...COURSES.map((c) => KEYS.course(c))];
-  for (const c of COURSES) keys.push(...(await localRepo.keys(KEYS.codePrefix(c))));
-  const values = await Promise.all(keys.map((k) => localRepo.get(k)));
-  // Not awaited: Firestore applies writes to its local cache at once, and the promise only
-  // resolves when the server confirms, which on slow mobile data can take a long time.
-  keys.forEach((k, i) => { if (values[i] !== undefined) void repo.set(k, values[i]).catch((e) => console.warn('migration write failed', k, e)); });
-  return values.slice(0, 1 + COURSES.length) as [Settings | undefined, ...(CourseState | undefined)[]];
-}
-
 export async function loadAll() {
   await flushAll().catch(() => undefined);
   const repo = await getRepo();
@@ -104,9 +92,7 @@ export async function loadAll() {
   const fromCache = !!cached && cached.every((c) => c.hit) && cached.some((c) => c.value !== undefined);
   const values = fromCache ? cached!.map((c) => c.value) : await Promise.all(keys.map((k) => repo.get<unknown>(k)));
   let [savedSettings, ...savedCourses] = values as [Settings | undefined, ...(CourseState | undefined)[]];
-  if (repo !== localRepo && savedSettings === undefined && savedCourses.every((x) => !x)) {
-    try { [savedSettings, ...savedCourses] = await migrateLocalData(repo); } catch (e) { console.warn('local data migration failed', e); }
-  }
+  try { [savedSettings, ...savedCourses] = await migrateOnFirstLoad(localRepo, repo, savedSettings, savedCourses); } catch (e) { console.warn('local data migration failed', e); }
   applyLoaded(repo, savedSettings, savedCourses);
   if (fromCache) void refreshFromServer(repo, keys, values);
 }
