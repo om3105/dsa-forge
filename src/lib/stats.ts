@@ -31,7 +31,7 @@ export function wellUnderstood(c: CourseState, pid: string): boolean {
   const log = c.problems[pid];
   if (!isSolved(log)) return false;
   const r = c.reviews[`problem:${pid}`];
-  if (r && r.step >= 2 && r.lastRating !== 'again') return true;
+  if (r && r.reviews >= 2 && r.step >= 2 && r.lastRating !== 'again') return true;
   return log!.status === 'solved' && (log!.confidence ?? 0) >= 4;
 }
 

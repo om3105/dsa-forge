@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { trustsRunner } from '../src/lib/runnerTrust';
 import { checkBackup } from '../src/lib/backup';
 import { addDays, daysBetween, newItem, review, previewIntervals } from '../src/lib/srs';
+import { wellUnderstood } from '../src/lib/stats';
 import { compareOutput, MARKER, parseRun } from '../src/lib/harness';
+import type { CourseState, ProblemLog, ReviewItem } from '../src/types';
 
 test('trust only the configured base, allowing a trailing slash', () => {
   const base = 'https://judge.example/api';
@@ -47,6 +49,30 @@ test('help overrides confidence and a lapse restarts the schedule', () => {
   const reset = review(review(item, 'easy'), 'again');
   assert.deepEqual([reset.step, reset.lapses, reset.reviews], [0, 2, 2]);
   assert.equal(review(reset, 'good').interval, 2);
+});
+
+test('assisted solves need two actual reviews to count as well understood', () => {
+  const pid = 'sample';
+  const courseWith = (log: ProblemLog, item?: ReviewItem): CourseState => ({
+    version: 1, course: 'python', completedDays: {}, problems: { [pid]: log },
+    reviews: item ? { [item.id]: item } : {}, customCards: [], notes: {}, lessonsDone: {},
+    activity: {}, interviews: [], templatesReviewed: {}, recall: {}, skipPassed: {},
+    hintsUsed: {}, topics: {}, plans: {}, resolves: {},
+  });
+  // High confidence does not help here: unaided credit requires an unaided solve.
+  const assisted: ProblemLog = { status: 'solved-with-help', confidence: 5, attempts: 1, wrong: 1, updatedAt: 0 };
+  let item = newItem('problem', pid, { confidence: 5, withHelp: true });
+  assert.equal(wellUnderstood(courseWith(assisted, item), pid), false);
+  item = review(item, 'easy');
+  assert.deepEqual([item.step, item.reviews], [2, 1]);
+  assert.equal(wellUnderstood(courseWith(assisted, item), pid), false);
+  item = review(item, 'good');
+  assert.equal(wellUnderstood(courseWith(assisted, item), pid), true);
+  item = review(item, 'again');
+  assert.equal(wellUnderstood(courseWith(assisted, item), pid), false);
+  // Unaided solves still earn credit on confidence alone, without any reviews.
+  assert.equal(wellUnderstood(courseWith({ ...assisted, status: 'solved', confidence: 4, wrong: 0 }), pid), true);
+  assert.equal(wellUnderstood(courseWith({ ...assisted, status: 'solved', confidence: 3, wrong: 0 }), pid), false);
 });
 
 test('unordered comparisons respect multiplicity and preserve nested order', () => {
