@@ -1,8 +1,8 @@
 // Verifies the judge drivers end-to-end with local python3 / javac.
 //   1. every built-in problem: Python driver + reference solution adapter must reproduce expected.json
 //   2. scripts/java-samples/<problem-id>.java: Java driver must compile with --release 8 and pass
-import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { BUILTIN_PROBLEMS, PROBLEM_BY_ID } from '../src/data/problems';
@@ -11,7 +11,22 @@ import { buildStdin, compareOutput, expectedFor, javaProgram, parseRun, pythonPr
 import type { Problem } from '../src/types';
 
 const scripts = resolve('scripts');
+const PY_TIMEOUT_MS = 20_000;
+const JAVA_COMPILE_TIMEOUT_MS = 20_000;
+const JAVA_RUN_TIMEOUT_MS = 20_000;
 let failures = 0;
+
+function fail(id: string, language: string, detail: string) {
+  console.log(`FAIL ${language} ${id}: ${detail}`);
+  failures++;
+}
+
+function procError(r: ReturnType<typeof spawnSync>) {
+  if (r.error) return r.error.message;
+  if (r.signal) return `signal ${r.signal}`;
+  if (r.status !== 0) return `exit ${r.status}`;
+  return '';
+}
 
 function check(p: Problem, stdout: string, label: string) {
   const exp = expectedFor(p);
@@ -77,20 +92,39 @@ def ${snake(sig.name)}(*args):
 }
 
 const dir = mkdtempSync(join(tmpdir(), 'dsaforge-verify-'));
-
-// starters must at least compile / parse
-for (const p of BUILTIN_PROBLEMS) {
-  const py = pythonStarter(p);
-  const r = spawnSync('python3', ['-c', `import ast,sys; ast.parse(sys.stdin.read())`], { input: py, encoding: 'utf8' });
-  if (r.status !== 0) { console.log(`FAIL python starter ${p.id}: ${r.stderr}`); failures++; }
+let cleaned = false;
+function cleanup() {
+  if (cleaned) return;
+  if (!dir.startsWith(join(tmpdir(), 'dsaforge-verify-'))) {
+    throw new Error(`refusing to clean unexpected directory: ${dir}`);
+  }
+  rmSync(dir, { recursive: true, force: true });
+  cleaned = true;
 }
+process.on('exit', cleanup);
+process.on('SIGINT', () => { cleanup(); process.exit(130); });
+process.on('SIGTERM', () => { cleanup(); process.exit(143); });
+
+try {
+  // starters must at least compile / parse
+  for (const p of BUILTIN_PROBLEMS) {
+    const py = pythonStarter(p);
+    const r = spawnSync('python3', ['-c', `import ast,sys; ast.parse(sys.stdin.read())`], { input: py, encoding: 'utf8', timeout: PY_TIMEOUT_MS });
+    if (r.status !== 0 || r.error || r.signal) {
+      fail(p.id, 'python-starter', procError(r) || (r.stderr || '').slice(0, 500));
+    }
+  }
 
 // 1. python driver over every problem
 for (const p of BUILTIN_PROBLEMS) {
   const prog = pythonProgram(p, adapter(p));
   const file = join(dir, `${p.id}.py`);
   writeFileSync(file, prog);
-  const r = spawnSync('python3', [file], { input: buildStdin(p.tests!.map((t) => t.input)), encoding: 'utf8', timeout: 20000 });
+  const r = spawnSync('python3', [file], { input: buildStdin(p.tests!.map((t) => t.input)), encoding: 'utf8', timeout: PY_TIMEOUT_MS });
+  if (r.error || r.signal || r.status !== 0) {
+    fail(p.id, 'python', procError(r) || (r.stderr || '').slice(0, 1000));
+    continue;
+  }
   if (r.stderr) console.log(`stderr ${p.id}: ${r.stderr}`);
   check(p, r.stdout, 'python');
 }
@@ -101,51 +135,73 @@ const javaDir = join(dir, 'java');
 let javaCount = 0;
 for (const p of BUILTIN_PROBLEMS) {
   const d = join(javaDir, 'starter-' + p.id);
-  execFileSync('mkdir', ['-p', d]);
+  mkdirSync(d, { recursive: true });
   writeFileSync(join(d, 'Main.java'), javaProgram(p, javaStarter(p)));
-  const c = spawnSync('javac', ['--release', '8', '-nowarn', '-d', d, join(d, 'Main.java')], { encoding: 'utf8' });
-  if (c.status !== 0) { console.log(`FAIL java starter compile ${p.id}:\n${c.stderr.slice(0, 3000)}`); failures++; }
+  const c = spawnSync('javac', ['--release', '8', '-nowarn', '-d', d, join(d, 'Main.java')], { encoding: 'utf8', timeout: JAVA_COMPILE_TIMEOUT_MS });
+  if (c.error || c.signal || c.status !== 0) {
+    fail(p.id, 'java-starter-compile', procError(c) || (c.stderr || '').slice(0, 1000));
+  }
 }
 console.log(`java: compiled starters + driver for ${BUILTIN_PROBLEMS.length} problems (--release 8)`);
 
 for (const f of readdirSync(join(scripts, 'java-samples'))) {
   const id = f.replace(/\.java$/, '');
   const p = PROBLEM_BY_ID[id];
-  if (!p) { console.log(`unknown sample ${f}`); failures++; continue; }
+  if (!p) { fail(id, 'java-sample', `unknown sample ${f}`); continue; }
   const d = join(javaDir, id);
-  execFileSync('mkdir', ['-p', d]);
+  mkdirSync(d, { recursive: true });
   const src = javaProgram(p, readFileSync(join(scripts, 'java-samples', f), 'utf8'));
   writeFileSync(join(d, 'Main.java'), src);
-  const c = spawnSync('javac', ['--release', '8', '-nowarn', '-d', d, join(d, 'Main.java')], { encoding: 'utf8' });
-  if (c.status !== 0) { console.log(`FAIL javac ${id}:\n${c.stderr}`); failures++; continue; }
+  const c = spawnSync('javac', ['--release', '8', '-nowarn', '-d', d, join(d, 'Main.java')], { encoding: 'utf8', timeout: JAVA_COMPILE_TIMEOUT_MS });
+  if (c.error || c.signal || c.status !== 0) { fail(id, 'javac', procError(c) || (c.stderr || '').slice(0, 2000)); continue; }
   const stdin = buildStdin(p.tests!.map((t) => t.input));
-  const r = spawnSync('java', ['-cp', d, 'Main'], { input: stdin, encoding: 'utf8' });
+  const r = spawnSync('java', ['-cp', d, 'Main'], { input: stdin, encoding: 'utf8', timeout: JAVA_RUN_TIMEOUT_MS });
+  if (r.error || r.signal || r.status !== 0) {
+    fail(id, 'java', procError(r) || (r.stderr || '').slice(0, 1000));
+    continue;
+  }
   if (r.stderr) console.log(`stderr ${id}: ${r.stderr}`);
   check(p, r.stdout, 'java');
   // also the single-file source launcher (how some Piston java packages run code)
-  const r2 = spawnSync('java', [join(d, 'Main.java')], { input: stdin, encoding: 'utf8' });
-  check(p, r2.stdout, 'java-source-launcher');
+  const r2 = spawnSync('java', [join(d, 'Main.java')], { input: stdin, encoding: 'utf8', timeout: JAVA_RUN_TIMEOUT_MS });
+  if (r2.error || r2.signal || r2.status !== 0) {
+    fail(id, 'java-source-launcher', procError(r2) || (r2.stderr || '').slice(0, 1000));
+  } else {
+    check(p, r2.stdout, 'java-source-launcher');
+  }
   javaCount++;
 }
 console.log(`java: ran ${javaCount} sample solutions`);
 
 // 3. Build-stage tasks: starters compile/parse, and both reference implementations pass their own hidden tests
-for (const t of BUILD_TASKS) {
-  const stdin = buildStdin(t.tests!.map((x) => x.input));
-  const pyStarter = spawnSync('python3', ['-c', 'import ast,sys; ast.parse(sys.stdin.read())'], { input: pythonStarter(t), encoding: 'utf8' });
-  if (pyStarter.status !== 0) { console.log(`FAIL build python starter ${t.id}: ${pyStarter.stderr}`); failures++; }
-  const pyFile = join(dir, `${t.id}.py`);
-  writeFileSync(pyFile, pythonProgram(t, t.ref.python));
-  check(t, spawnSync('python3', [pyFile], { input: stdin, encoding: 'utf8' }).stdout, 'build-python');
-  for (const [label, code] of [['starter', javaStarter(t)], ['reference', t.ref.java]] as const) {
-    const d = join(javaDir, `${t.id}-${label}`);
-    execFileSync('mkdir', ['-p', d]);
-    writeFileSync(join(d, 'Main.java'), javaProgram(t, code));
-    const c = spawnSync('javac', ['--release', '8', '-nowarn', '-d', d, join(d, 'Main.java')], { encoding: 'utf8' });
-    if (c.status !== 0) { console.log(`FAIL build javac ${t.id} ${label}:\n${c.stderr.slice(0, 2000)}`); failures++; continue; }
-    if (label === 'reference') check(t, spawnSync('java', ['-cp', d, 'Main'], { input: stdin, encoding: 'utf8' }).stdout, 'build-java');
+  for (const t of BUILD_TASKS) {
+    const stdin = buildStdin(t.tests!.map((x) => x.input));
+    const pyStarter = spawnSync('python3', ['-c', 'import ast,sys; ast.parse(sys.stdin.read())'], { input: pythonStarter(t), encoding: 'utf8', timeout: PY_TIMEOUT_MS });
+    if (pyStarter.error || pyStarter.signal || pyStarter.status !== 0) { fail(t.id, 'build-python-starter', procError(pyStarter) || (pyStarter.stderr || '').slice(0, 1000)); }
+    const pyFile = join(dir, `${t.id}.py`);
+    writeFileSync(pyFile, pythonProgram(t, t.ref.python));
+    const pyRun = spawnSync('python3', [pyFile], { input: stdin, encoding: 'utf8', timeout: PY_TIMEOUT_MS });
+    if (pyRun.error || pyRun.signal || pyRun.status !== 0) {
+      fail(t.id, 'build-python', procError(pyRun) || (pyRun.stderr || '').slice(0, 1000));
+    } else {
+      check(t, pyRun.stdout, 'build-python');
+    }
+    for (const [label, code] of [['starter', javaStarter(t)], ['reference', t.ref.java]] as const) {
+      const d = join(javaDir, `${t.id}-${label}`);
+      mkdirSync(d, { recursive: true });
+      writeFileSync(join(d, 'Main.java'), javaProgram(t, code));
+      const c = spawnSync('javac', ['--release', '8', '-nowarn', '-d', d, join(d, 'Main.java')], { encoding: 'utf8', timeout: JAVA_COMPILE_TIMEOUT_MS });
+      if (c.error || c.signal || c.status !== 0) { fail(t.id, `build-javac-${label}`, procError(c) || (c.stderr || '').slice(0, 1000)); continue; }
+      if (label === 'reference') {
+        const run = spawnSync('java', ['-cp', d, 'Main'], { input: stdin, encoding: 'utf8', timeout: JAVA_RUN_TIMEOUT_MS });
+        if (run.error || run.signal || run.status !== 0) fail(t.id, 'build-java', procError(run) || (run.stderr || '').slice(0, 1000));
+        else check(t, run.stdout, 'build-java');
+      }
+    }
   }
+  console.log(`build: checked ${BUILD_TASKS.length} tasks (python + java references, starters)`);
+} finally {
+  cleanup();
 }
-console.log(`build: checked ${BUILD_TASKS.length} tasks (python + java references, starters)`);
 console.log(failures ? `\n${failures} failure(s)` : '\nall checks passed');
 process.exit(failures ? 1 : 0);
