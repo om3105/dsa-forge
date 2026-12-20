@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { trustsRunner } from '../src/lib/runnerTrust';
 import { checkBackup } from '../src/lib/backup';
 import { addDays, daysBetween, newItem, review, previewIntervals } from '../src/lib/srs';
+import { reviewForecast } from '../src/lib/items';
 import { compareOutput, MARKER, parseRun } from '../src/lib/harness';
+import type { CourseState, ReviewItem } from '../src/types';
 
 test('trust only the configured base, allowing a trailing slash', () => {
   const base = 'https://judge.example/api';
@@ -39,6 +41,72 @@ test('reject truncated, swapped and malformed backups', () => {
 test('schedule using calendar days through leap day and clock changes', () => {
   assert.equal(addDays('2024-02-28', 2), '2024-03-01');
   assert.equal(daysBetween('2025-03-08', '2025-03-10'), 2);
+});
+
+const forecastCourse = (dues: string[]): CourseState => {
+  const reviews: Record<string, ReviewItem> = {};
+  dues.forEach((due, i) => {
+    const item: ReviewItem = {
+      id: `problem:p${i}`, kind: 'problem', refId: `p${i}`, step: 0, interval: 1,
+      due, lapses: 0, reviews: 0, createdAt: '2025-01-01',
+    };
+    reviews[item.id] = item;
+  });
+  return { course: 'python', reviews, customCards: [] } as unknown as CourseState;
+};
+
+test('forecast buckets roll over the month and keep overdue separate', () => {
+  const c = forecastCourse(['2025-01-01', '2025-01-29', '2025-01-30', '2025-01-31', '2025-01-31', '2025-02-01', '2025-02-06', '2025-02-07']);
+  const before = JSON.stringify(c.reviews);
+  const f = reviewForecast(c, '2025-01-30');
+  assert.deepEqual(f.days.map((b) => b.date), [
+    '2025-01-30', '2025-01-31', '2025-02-01', '2025-02-02', '2025-02-03', '2025-02-04', '2025-02-05', '2025-02-06',
+  ]);
+  assert.deepEqual(f.days.map((b) => b.items.length), [1, 2, 1, 0, 0, 0, 0, 1]);
+  assert.deepEqual(f.days.slice(1).reduce((a, b) => a + b.items.length, 0), 4);
+  assert.deepEqual(f.overdue.map((i) => i.due), ['2025-01-01', '2025-01-29']);
+  assert.equal(JSON.stringify(c.reviews), before);
+});
+
+test('forecast of an empty course is eight empty calendar days', () => {
+  const f = reviewForecast(forecastCourse([]), '2025-01-30');
+  assert.deepEqual(f.overdue, []);
+  assert.equal(f.days.length, 8);
+  assert.ok(f.days.every((b) => b.items.length === 0));
+  assert.equal(f.days[0].date, '2025-01-30');
+  assert.equal(f.days[2].date, '2025-02-01');
+  assert.equal(f.days[7].date, '2025-02-06');
+});
+
+test('forecast follows calendar days across daylight-saving changes without rescheduling', () => {
+  const prev = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+  try {
+    // US spring-forward and fall-back really are 23h / 25h local days in this zone.
+    assert.equal(new Date(2025, 2, 10).getTime() - new Date(2025, 2, 9).getTime(), 23 * 3600000);
+    assert.equal(new Date(2025, 10, 3).getTime() - new Date(2025, 10, 2).getTime(), 25 * 3600000);
+    assert.equal(addDays('2025-03-08', 2), '2025-03-10');
+    assert.equal(daysBetween('2025-03-08', '2025-03-10'), 2);
+    assert.equal(addDays('2025-11-01', 2), '2025-11-03');
+
+    const spring = forecastCourse(['2025-03-09', '2025-03-10']);
+    const f = reviewForecast(spring, '2025-03-07');
+    assert.deepEqual(f.days.map((b) => b.date), [
+      '2025-03-07', '2025-03-08', '2025-03-09', '2025-03-10', '2025-03-11', '2025-03-12', '2025-03-13', '2025-03-14',
+    ]);
+    assert.deepEqual(f.days.map((b) => b.items.length), [0, 0, 1, 1, 0, 0, 0, 0]);
+
+    const fall = forecastCourse(['2025-11-03']);
+    const g = reviewForecast(fall, '2025-10-31');
+    assert.equal(g.days[3].date, '2025-11-03');
+    assert.equal(g.days[3].items.length, 1);
+
+    assert.deepEqual(Object.values(spring.reviews).map((i) => i.due), ['2025-03-09', '2025-03-10']);
+    assert.deepEqual(Object.values(fall.reviews).map((i) => i.due), ['2025-11-03']);
+  } finally {
+    if (prev === undefined) delete process.env.TZ;
+    else process.env.TZ = prev;
+  }
 });
 
 test('help overrides confidence and a lapse restarts the schedule', () => {

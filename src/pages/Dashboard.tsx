@@ -2,9 +2,9 @@ import { Link } from 'react-router-dom';
 import { useCourse } from '../App';
 import { READINESS_TARGETS, readiness, streak, topicStats, weakTopics } from '../lib/stats';
 import { addDays, today } from '../lib/srs';
-import { activeReviews, reviewQueue } from '../lib/items';
+import { reviewForecast, reviewQueue } from '../lib/items';
 import { PATTERN_LABEL, TOPIC_BY_ID, CORE_PATTERNS } from '../data/topics';
-import { Bar, plural } from '../components/ui';
+import { Bar, formatDate, plural } from '../components/ui';
 
 export default function Dashboard() {
   const { course, c, settings } = useCourse();
@@ -13,12 +13,14 @@ export default function Dashboard() {
   const started = stats.filter((x) => x.solved > 0 || x.lessonDone || x.wrong > 0);
   const weak = weakTopics(stats).slice(0, 6);
   const r = readiness(c);
-  const due = reviewQueue(course, c, 100_000);
-  const overdue = due.filter((x) => x.due < today()).length;
-  const upcoming = activeReviews(c).filter((x) => x.due > today() && x.due <= addDays(today(), 7)).length;
   const t = today();
+  const due = reviewQueue(course, c, 100_000);
+  const overdue = due.filter((x) => x.due < t).length;
+  const forecast = reviewForecast(c, t);
+  const upcoming = forecast.days.slice(1).reduce((a, b) => a + b.items.length, 0);
   const heat = Array.from({ length: 60 }, (_, i) => addDays(t, i - 59));
   const level = (n: number) => (n === 0 ? '' : n < 3 ? 'l1' : n < 8 ? 'l2' : 'l3');
+  const weekday = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short' });
   const totalSolved = stats.reduce((a, x) => a + x.solved, 0);
 
   return (
@@ -97,6 +99,21 @@ export default function Dashboard() {
             <div className="section-title"><h2>Revision backlog</h2></div>
             <p className="small muted">{due.length === 0 ? 'Clear.' : `${plural(due.length, 'item')} due; daily cap ${settings.dailyReviewCap}. At that pace the backlog clears in ~${Math.ceil(due.length / settings.dailyReviewCap)} day(s).`}</p>
             <Link className="btn sm" to="/revise">Open revision</Link>
+          </section>
+          <section>
+            <div className="section-title"><h2>Review load</h2><span className="faint small">next 7 days</span></div>
+            <div className="list" role="list" aria-label="Reviews due by day">
+              <div className="list-row" role="listitem" style={{ minHeight: 34 }}>
+                <span className="grow small">Overdue</span>
+                <span className="small mono" style={forecast.overdue.length ? { color: 'var(--err)' } : undefined}>{forecast.overdue.length}</span>
+              </div>
+              {forecast.days.map((b, i) => (
+                <div key={b.date} className="list-row" role="listitem" style={{ minHeight: 34 }}>
+                  <span className="grow small">{i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : weekday(b.date)} <span className="faint">{formatDate(b.date)}</span></span>
+                  <span className="small mono">{b.items.length}</span>
+                </div>
+              ))}
+            </div>
           </section>
         </aside>
       </div>
